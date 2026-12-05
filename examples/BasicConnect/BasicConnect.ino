@@ -2,6 +2,7 @@
 
 // Define the reset pin (optional, defaults to 27 or GPIO 27)
 EasyESPConnect easyConn(27); 
+//EasyESPConnect easyConn(EasyESPConnect::NO_RESET_PIN);
 
 void setup() {
     Serial.begin(115200);
