@@ -13,7 +13,7 @@ void setup() {
         "", // Access Token, example "1TARSX2026"
         "" // theme colour, example "#ADD7D2" or "" for default theme colour
     );
-
+	easyConn.setConnectionRecovery(15000UL, 180000UL, true);
     easyConn.begin("EasyESP Connect");
 }
 
