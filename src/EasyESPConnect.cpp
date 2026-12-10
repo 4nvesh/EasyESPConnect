@@ -1,10 +1,75 @@
 #include "EasyESPConnect.h"
 #include "EasyESPConnectUI.h"
 
-EasyESPConnect::EasyESPConnect(uint8_t resetPin) : _server(80), _resetPin(resetPin) {
+EasyESPConnect::EasyESPConnect(uint8_t resetPin) : _resetPin(resetPin), _server(80) {
+    _resetEnabled = (_resetPin != NO_RESET_PIN);
     _apMode = false;
     _scanStarted = false;
     _buttonPressTime = 0;
+}
+
+void EasyESPConnect::setConnectionRecovery(uint32_t reconnectIntervalMs,uint32_t maxDisconnectedMs,bool restartOnLongDisconnect) {
+
+    _reconnectIntervalMs = reconnectIntervalMs;
+    _maxDisconnectedMs = maxDisconnectedMs;
+    _restartOnLongDisconnect = restartOnLongDisconnect;
+}
+
+void EasyESPConnect::_handleWiFiRecovery() {
+    const wl_status_t status = WiFi.status();
+
+    if (status == WL_CONNECTED) {
+        if (!_wifiWasConnected) {
+            log("Wi-Fi reconnected");
+            log("IP: " + WiFi.localIP().toString());
+        }
+
+        _wifiWasConnected = true;
+        _wifiDisconnectedSinceMs = 0;
+
+        if (_apMode) {
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            _apMode = false;
+            log("Recovery AP stopped; STA mode active");
+        }
+
+        return;
+    }
+
+    _wifiWasConnected = false;
+
+    if (_ssid.length() == 0) {
+        return;
+    }
+
+    const uint32_t now = millis();
+    if (_wifiDisconnectedSinceMs == 0) {
+        _wifiDisconnectedSinceMs = now;
+    }
+
+    if (static_cast<uint32_t>(now - _lastReconnectAttemptMs) >= _reconnectIntervalMs) {
+        _lastReconnectAttemptMs = now;
+
+        log("Wi-Fi down, forcing clean reconnect cycle...");
+        WiFi.disconnect(false, true);
+
+        if (_apMode) {
+            WiFi.mode(WIFI_AP_STA);
+        }
+        else {
+            WiFi.mode(WIFI_STA);
+        }
+
+        WiFi.begin(_ssid.c_str(), _pass.c_str());
+    }
+
+    if (_restartOnLongDisconnect &&
+        static_cast<uint32_t>(now - _wifiDisconnectedSinceMs) >= _maxDisconnectedMs) {
+        log("Wi-Fi offline too long. Restarting...");
+        delay(10);
+        ESP.restart();
+    }
 }
 
 void EasyESPConnect::log(const String& msg, bool newLine) {
@@ -21,16 +86,29 @@ void EasyESPConnect::setCustomUI(const String& title, const String& token, const
 }
 
 void EasyESPConnect::begin(const char* apName) {
-    pinMode(_resetPin, INPUT_PULLUP);
+    if (_resetEnabled) {
+        pinMode(_resetPin, INPUT_PULLUP);
+    }
+    else {
+        log("Hardware reset pin disabled");
+    }
+
     _prefs.begin("wifi-creds", false);
     _loadCredentials();
 
     if (_ssid.length() > 0) {
         log(String(F("Attempting to connect to: ")) + _ssid);
         _connectToWiFi();
-    } else {
+    }
+    else {
         _setupAP(apName);
     }
+
+    WiFi.setAutoReconnect(true);
+    WiFi.persistent(true);
+    _wifiWasConnected = (WiFi.status() == WL_CONNECTED);
+    _wifiDisconnectedSinceMs = _wifiWasConnected ? 0 : millis();
+    _lastReconnectAttemptMs = 0;
 }
 
 void EasyESPConnect::loop() {
@@ -39,22 +117,34 @@ void EasyESPConnect::loop() {
         _server.handleClient();
     }
 
-    if (digitalRead(_resetPin) == LOW) {
-        if (_buttonPressTime == 0) _buttonPressTime = millis();
-        if (millis() - _buttonPressTime > 5000) {
-            log(F("Hardware reset triggered."));
-            resetSettings();
+    if (_resetEnabled) {
+        if (digitalRead(_resetPin) == LOW) {
+            if (_buttonPressTime == 0) _buttonPressTime = millis();
+            if (millis() - _buttonPressTime > 5000) {
+                log(F("Hardware reset triggered."));
+                resetSettings();
+            }
         }
-    } else {
-        _buttonPressTime = 0;
+        else {
+            _buttonPressTime = 0;
+        }
     }
+
+    _handleWiFiRecovery();
 }
 
 void EasyESPConnect::_setupAP(const char* apName) {
     _apMode = true;
-    WiFi.mode(WIFI_AP);
+
+    // Keep AP portal, but also allow STA reconnect attempts
+    WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(apName);
     log(String(F("AP Started: ")) + apName);
+
+    if (_ssid.length() > 0) {
+        WiFi.begin(_ssid.c_str(), _pass.c_str());
+    }
+
     _setupCaptivePortal();
 }
 

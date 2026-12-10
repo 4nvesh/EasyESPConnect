@@ -2,6 +2,7 @@
 
 // Define the reset pin (optional, defaults to 27 or GPIO 27)
 EasyESPConnect easyConn(27); 
+//EasyESPConnect easyConn(EasyESPConnect::NO_RESET_PIN);
 
 void setup() {
     Serial.begin(115200);
@@ -12,7 +13,7 @@ void setup() {
         "", // Access Token, example "1TARSX2026"
         "" // theme colour, example "#ADD7D2" or "" for default theme colour
     );
-
+	easyConn.setConnectionRecovery(15000UL, 180000UL, true);
     easyConn.begin("EasyESP Connect");
 }
 
