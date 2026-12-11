@@ -139,11 +139,31 @@ void EasyESPConnect::_setupAP(const char* apName) {
     // Keep AP portal, but also allow STA reconnect attempts
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(apName);
-    log(String(F("AP Started: ")) + apName);
 
     if (_ssid.length() > 0) {
         WiFi.begin(_ssid.c_str(), _pass.c_str());
+
+        // Wait up to 10 seconds for the saved network
+        const uint32_t startMs = millis();
+        while (WiFi.status() != WL_CONNECTED && (millis() - startMs) < 10000UL) {
+            delay(250);
+        }
+
+        if (WiFi.status() == WL_CONNECTED) {
+            printf("Connected to Wi-Fi: %s\n", _ssid.c_str());
+            printf("IP: %s\n", WiFi.localIP().toString().c_str());
+            return; // Portal not needed; loop() switches back to STA mode
+        }
     }
+
+    const IPAddress apIp = WiFi.softAPIP();
+
+    printf("\n");
+    printf("=== EasyESPConnect: configuration required ===\n");
+    printf("Connect to Wi-Fi network: %s\n", apName);
+    printf("Open a browser and go to: http://%u.%u.%u.%u\n",
+        apIp[0], apIp[1], apIp[2], apIp[3]);
+    printf("==============================================\n");
 
     _setupCaptivePortal();
 }
